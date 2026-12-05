@@ -338,7 +338,7 @@ a.doc:hover { text-decoration: underline; }
 .tbl th.sortable:hover { color: var(--text); }
 .tbl .bt-link { padding: 0 6px; font-size: 11px; text-decoration: none; }
 .bt .bt-chart { flex: 1 0 260px; }
-.scrn-form[hidden] { display: none; }
+.scrn-form[hidden], .bt-form[hidden] { display: none; }
 .bt .bt-trades { flex: 0 0 auto; overflow: visible; }
 @media (max-width: 900px) {
   .scrn-form, .bt-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }

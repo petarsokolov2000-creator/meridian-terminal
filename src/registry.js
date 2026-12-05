@@ -16,4 +16,4 @@ export function resolve(code) {
   return null;
 }
 
-export const CATEGORIES = ['Markets', 'Equity', 'Rates & FX', 'Calendars', 'News', 'Analytics', 'Trading', 'System'];
+export const CATEGORIES = ['Markets', 'Equity', 'Rates & FX', 'Calendars', 'News', 'Analytics', 'Trading', 'Quant', 'System'];

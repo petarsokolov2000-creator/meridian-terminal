@@ -234,6 +234,7 @@ Finnhub `mockkey12345`, FRED `abcdefghijklmnopqrstuvwxyz012345`).
 | News | `NEWS` `CN` `FILE` |
 | Analytics | `OPT` `OVME` `BETA` `VOLA` `CORR` `SCAT` `DCF` `BT` `PRISK` |
 | Trading | `PORT` `MARS` `ALRT` `BOOK` `TAPE` |
+| Quant | `MC` `VAR` `GARCH` `HURST` `DIST` `KELLY` `FRONT` `PAIRS` `BOOT` |
 | System | `HELP` `GAPS` `VERIFY` |
 
 New in this release, in plain words:
@@ -314,6 +315,24 @@ longer fill up with crypto stories: those are under `NEWS` → Crypto. A price a
 window is open, in the Android app also while it is closed (checked about every 15 minutes).
 Keys: `/` jumps to the command line, `Ctrl+1–9` focuses a panel (or opens that tab), `Tab` completes,
 `Alt+←` goes back.
+
+## Quant research (own section in HELP)
+
+Nine separate functions, each one question answered with simulation or statistics on a stock's past prices. Every screen explains in plain words what it did and what it cannot tell you. Nothing here predicts prices: figures come from the past, simulations are not forecasts, and the maths is checked against known answers in `node tools/quant.test.mjs`. The three buttons "Past data 1Y / 2Y / 5Y" (live data; the simulation clock has 1 year) and "Run again" (a new random draw; same seed, same result) appear where they apply, and your choices are remembered per function.
+
+| Command | What it answers |
+| --- | --- |
+| `AAPL MC` | **Monte Carlo price paths.** 2,000 possible futures built from the stock's own past days (or a bell curve): middle outcome, 90% range, chance of ending higher, chance of a +/-X% move, typical worst dip. Look-ahead 3M-2Y; average trend "as in the past" or "none". Type `AAPL MC 6M`. |
+| `AAPL VAR` | **Value at risk** three ways (what really happened, bell-curve formula, simulation) with expected shortfall, in % and in dollars for your position size, for 1 day to 1 month; a back-test counts how often a 1-day loss beat the estimate (needs 2Y+). `AAPL VAR 99 1W`. |
+| `AAPL GARCH` | **Volatility forecast.** GARCH(1,1) and RiskMetrics volatility over time, long-run level, how fast shocks fade, expected volatility for tomorrow, a week, a month, 3 months, a year. |
+| `AAPL HURST` | **Trending or mean-reverting?** Variance-ratio tests at 2-40 days, Hurst exponent against a shuffled baseline, autocorrelation chart. Warns about multiple-testing luck. |
+| `AAPL DIST` | **Fat tails.** Real daily moves vs the bell curve, skew, kurtosis, Jarque-Bera, and how many "once in a century" days really happened. |
+| `AAPL KELLY` | **Position sizing.** The Kelly fraction, growth vs amount invested, and a simulation at 1/4, 1/2, 1, 1.5 and 2 times Kelly (typical result, bad/good run, chance of losing money or halving). Default uses half of the past average return, since over-estimating it is the main way people over-bet. |
+| `FRONT AAPL MSFT KO` | **Efficient frontier.** Random and optimised long-only mixes of 2-12 stocks: best return per risk, lowest-risk mix, equal split, with weights. With no tickers it uses a starter basket. |
+| `PAIRS KO PEP` | **Pairs trading / cointegration.** Hedge ratio, the gap between two stocks as a z-score chart, Engle-Granger test, half-life, today's gap. |
+| `AAPL BOOT [TREND\|CROSS\|RSI\|BREAK]` | **Was it luck?** Takes a `BT` rule and slides its in/out pattern to 1,000 random dates: how often does random timing do as well? Includes the warning that picking the best of many rules makes a low p-value meaningless. |
+
+Limits: risk-free rate is taken as 0%; the optimiser overfits history; no fees, tax or dividends; past relationships can break. Real Yahoo history is used when live; with the offline simulation the same code runs on the 1-year simulated prices.
 
 ## Simulation clock
 

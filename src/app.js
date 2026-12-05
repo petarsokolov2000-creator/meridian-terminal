@@ -35,6 +35,7 @@ import './functions/preview.js';
 import './functions/prisk.js';
 import './functions/divcal.js';
 import './functions/macro.js';
+import './functions/quant.js';
 import { GLOSSARY } from './glossary.js';
 
 const PANEL_DEFAULTS = [

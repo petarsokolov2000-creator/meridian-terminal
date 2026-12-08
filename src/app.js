@@ -357,8 +357,9 @@ class App {
       const [sym, qty] = this.takeSec(toks.slice(1));
       if (!sym && toks[1] && engine.lookup) return this.lookupThenRun(toks[1], raw, panel);
       if (!sym) return this.toast(`Usage: ${up[0]} <ticker> <quantity>`, 'err');
-      const msg = trade(engine, up[0] === 'BUY' ? 1 : -1, sym.sym, Math.round(Number(qty[0])));
-      this.toast(msg, /^(Bought|Sold)/.test(msg) ? 'ok' : 'err');
+      const pTok = qty.find((x, k) => k > 0 && /^P[1-5]$/i.test(x)); // BUY AAPL 100 P3 trades portfolio 3
+      const msg = trade(engine, up[0] === 'BUY' ? 1 : -1, sym.sym, Math.round(Number(qty[0])), pTok ? Number(pTok[1]) : undefined);
+      this.toast(msg, /^(Bought|Sold|Covered)/.test(msg) ? 'ok' : 'err');
       this.panels.forEach((p) => p.def?.code === 'PORT' && p.update());
       return;
     }

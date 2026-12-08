@@ -8,6 +8,7 @@ import { SECTORS } from '../universe.js';
 import * as notify from '../notify.js';
 import { hiLoOf } from '../metrics.js';
 import { peek, isStock, fairOf } from '../intrinsic.js';
+import { navSeries, maxDrawdown } from '../perf.js';
 
 register({
   code: 'NEWS', aliases: ['TOP', 'N', 'NI'], name: 'News headlines', cat: 'News',
@@ -419,25 +420,47 @@ register({
 // ---- portfolio & trading -----------------------------------------------------------------
 
 
-export function loadBook(E) {
-  const b = store(`book:${E.mode}`, null);
+// Five paper portfolios per data mode. Portfolio 1 keeps the original storage key, so existing books carry on.
+export const PORTFOLIOS = 5;
+let bookRev = 0; // bumped on every change, so open PORT screens redraw straight away
+const bookKey = (E, n) => (n === 1 ? `book:${E.mode}` : `book:${E.mode}:${n}`);
+export function activeBook(E) {
+  const n = Number(store(`book-active:${E.mode}`, 1));
+  return n >= 1 && n <= PORTFOLIOS ? n : 1;
+}
+export const setActiveBook = (E, n) => { bookRev++; save(`book-active:${E.mode}`, n); };
+export const bookName = (E, n) => store(`book-names:${E.mode}`, {})[n] || `Portfolio ${n}`;
+export function renameBook(E, n, name) {
+  const all = store(`book-names:${E.mode}`, {});
+  if (name.trim()) all[n] = name.trim().slice(0, 18);
+  else delete all[n];
+  save(`book-names:${E.mode}`, all);
+  bookRev++;
+}
+export const resetBook = (E, n) => { bookRev++; save(bookKey(E, n), null); };
+
+/** The book of portfolio `n` (default: the one currently selected in PORT). */
+export function loadBook(E, n = activeBook(E)) {
+  const b = store(bookKey(E, n), null);
   if (b) return b;
-  // Starting book: positions bought 60 trading days ago, plus cash.
   const seed = { cash: 250000, positions: {}, trades: [] };
-  for (const [s, q] of Object.entries(E.defaults.book)) {
-    const i = E.get(s);
-    if (i) seed.positions[s] = { q, cost: i.history[Math.max(0, i.history.length - 60)].c };
+  // Portfolio 1 starts with positions bought 60 trading days ago, plus cash; 2 to 5 start with the same cash and nothing else.
+  if (n === 1) {
+    for (const [s, q] of Object.entries(E.defaults.book)) {
+      const i = E.get(s);
+      if (i) seed.positions[s] = { q, cost: i.history[Math.max(0, i.history.length - 60)].c };
+    }
   }
-  save(`book:${E.mode}`, seed);
+  save(bookKey(E, n), seed);
   return seed;
 }
 
-export function trade(E, side, sym, qty) {
+export function trade(E, side, sym, qty, n = activeBook(E)) {
   const i = E.get(sym);
   if (!i) return `Unknown security ${sym}`;
   if (i.cls === 'BOND' || i.cls === 'IDX') return `${sym} is not tradable here (${i.cls === 'BOND' ? 'yield' : 'index'})`;
   if (!(qty > 0)) return 'Quantity must be positive';
-  const b = loadBook(E);
+  const b = loadBook(E, n);
   const p = side > 0 ? i.ask : i.bid;
   const fx = fxToUsd(E, i.ccy);
   const cost = p * qty * fx;
@@ -462,8 +485,9 @@ export function trade(E, side, sym, qty) {
   else b.positions[sym] = pos;
   b.trades.unshift({ t: E.timeLabel(), d: E.date, side: side > 0 ? (q0 < 0 ? 'COVER' : 'BUY') : newQ < 0 ? 'SHORT' : 'SELL', sym, qty, p });
   b.trades = b.trades.slice(0, 200);
-  save(`book:${E.mode}`, b);
-  return `${side > 0 ? (q0 < 0 ? 'Covered' : 'Bought') : newQ < 0 ? 'Sold short' : 'Sold'} ${qty.toLocaleString('en-US')} ${sym} @ ${num(p, i.dp)}`;
+  save(bookKey(E, n), b);
+  bookRev++;
+  return `${side > 0 ? (q0 < 0 ? 'Covered' : 'Bought') : newQ < 0 ? 'Sold short' : 'Sold'} ${qty.toLocaleString('en-US')} ${sym} @ ${num(p, i.dp)} (${bookName(E, n)})`;
 }
 
 export function fxToUsd(E, ccy) {
@@ -474,17 +498,39 @@ export function fxToUsd(E, ccy) {
   return iv ? 1 / iv.last : 1;
 }
 
+const PORT_RANGES = [['1M', 21], ['3M', 63], ['6M', 126], ['1Y', 252]];
+
 register({
   code: 'PORT', aliases: ['PRTU', 'PF', 'POS'], name: 'Portfolio & P&L', cat: 'Trading',
-  help: 'PORT · trade with BUY <sym> <qty> / SELL <sym> <qty> (selling more than you hold opens a short; BUY covers it) · PORT RESET',
+  help: 'PORT [1-5] · five paper portfolios to test strategies side by side · BUY <sym> <qty> [P1-P5] / SELL <sym> <qty> [P1-P5] (selling more than you hold opens a short) · PORT RESET [ALL]',
   run(ctx) {
     const E = ctx.engine;
-    if ((ctx.args[0] || '').toUpperCase() === 'RESET') {
-      save(`book:${E.mode}`, null);
-      ctx.app.toast('Portfolio reset to the starting book');
-    }
+    const N = PORTFOLIOS;
+    const first = (ctx.args[0] || '').toUpperCase();
+    if (first === 'RESET') {
+      if ((ctx.args[1] || '').toUpperCase() === 'ALL') {
+        for (let k = 1; k <= N; k++) resetBook(E, k);
+        save(`book-names:${E.mode}`, {});
+        ctx.app.toast('All five portfolios reset');
+      } else {
+        resetBook(E, activeBook(E));
+        ctx.app.toast(`${bookName(E, activeBook(E))} reset${activeBook(E) === 1 ? ' to the starting book' : ' to cash only'}`);
+      }
+    } else if (/^P?[1-5]$/.test(first)) setActiveBook(E, Number(first.slice(-1)));
+    const ui = { range: '3M', bench: false, all: false, ...store('port:ui', {}) };
+    if (!PORT_RANGES.some(([r]) => r === ui.range)) ui.range = '3M';
+    const benchSym = E.get(E.defaults.bench) ? E.defaults.bench : E.defaults.sec;
+    const benchName = E.mode === 'live' ? 'S&P 500' : 'simulated index';
+    const colorOf = (k) => getComputedStyle(host).getPropertyValue(k === 'bench' ? '--chart-text' : `--s${k}`).trim() || '#aaa';
+
+    const tabs = el('div', 'toolbar port-tabs');
+    const bar = el('div', 'toolbar');
+    const host = el('div', 'chart-host port-chart');
+    const note = el('p', 'note');
+    const board = el('div', 'tbl-wrap bt-trades');
     const head = el('div', 'port-head');
-    ctx.el.appendChild(head);
+    ctx.el.append(tabs, bar, host, note, board, head);
+    const chart = new XYChart(host);
     const t = new LiveTable(ctx.el, [
       { label: 'Ticker', value: (r) => secLink(r.i), cls: 'l' },
       { label: 'Qty', value: (r) => (r.q < 0 ? `${r.q.toLocaleString('en-US')} <span class="tag">short</span>` : r.q.toLocaleString('en-US')), cls: 'r' },
@@ -500,26 +546,141 @@ register({
     const trades = el('div', 'pane', '<h3>Blotter</h3><div class="blotter"></div>');
     ctx.el.appendChild(trades);
     const bl = trades.querySelector('.blotter');
-    const update = () => {
-      const b = loadBook(E);
+
+    // ---- per-portfolio numbers -------------------------------------------------------------
+    const stats = (n) => {
+      const b = loadBook(E, n);
       const rows = Object.entries(b.positions).map(([s, p]) => {
         const i = E.get(s);
+        if (!i) return null;
         const fx = fxToUsd(E, i.ccy);
         return { key: s, i, q: p.q, cost: p.cost, fx, mv: i.last * p.q * fx, day: (i.last - i.prevClose) * p.q * fx, tot: (i.last - p.cost) * p.q * fx };
-      });
+      }).filter(Boolean);
       const inv = rows.reduce((a, r) => a + r.mv, 0);
       const nav = inv + b.cash;
       rows.forEach((r) => (r.w = r.mv / nav));
       rows.sort((a, z) => z.mv - a.mv);
-      const day = rows.reduce((a, r) => a + r.day, 0);
-      const tot = rows.reduce((a, r) => a + r.tot, 0);
-      head.innerHTML = [['NAV', num(nav, 0)], ['Invested', num(inv, 0)], ['Cash', num(b.cash, 0)], ['Day P&L', signed(day, 0), dir(day)], ['Day %', pct(day / (nav - day)), dir(day)], ['Unrealized', signed(tot, 0), dir(tot)]]
-        .map(([k, v, c = '']) => `<div><span class="dim">${k}</span><b class="${c}">${v}</b></div>`).join('');
-      t.set(rows);
-      bl.innerHTML = b.trades.length ? `<table class="tbl"><tbody>${b.trades.slice(0, 12).map((x) => `<tr><td class="l dim">${x.d.slice(5)} ${x.t}</td><td class="l ${['BUY', 'COVER'].includes(x.side) ? 'up' : 'down'}">${x.side}</td><td class="r">${x.qty.toLocaleString('en-US')}</td><td class="l">${esc(x.sym)}</td><td class="r">${num(x.p, 2)}</td></tr>`).join('')}</tbody></table>` : `<p class="note">No trades yet. Type <kbd>BUY ${esc(E.defaults.sec)} 100</kbd> in the command line.</p>`;
+      return { n, b, rows, inv, nav, day: rows.reduce((a, r) => a + r.day, 0), tot: rows.reduce((a, r) => a + r.tot, 0) };
     };
-    update();
-    return { update };
+    const history = (st, dates) => {
+      const bars = new Map();
+      const syms = new Set([...Object.keys(st.b.positions), ...st.b.trades.map((x) => x.sym)]);
+      for (const s of syms) bars.set(s, E.daily(s));
+      return navSeries(st.b, bars, (s) => fxToUsd(E, E.get(s)?.ccy || 'USD'), (s) => E.get(s)?.last || 0, dates);
+    };
+    let lastDraw = 0;
+    let seenRev = -1;
+    const perf = () => {
+      const days = PORT_RANGES.find(([r]) => r === ui.range)[1];
+      const bb = E.daily(benchSym).filter((x) => x.c > 0);
+      const slice = bb.slice(-(days + 1));
+      const dates = slice.map((x) => x.t);
+      const all = [];
+      for (let k = 1; k <= N; k++) {
+        const st = stats(k);
+        all.push({ ...st, nav_s: history(st, dates) });
+      }
+      return { dates, bench: slice.map((x) => x.c), all };
+    };
+    const ret = (vs) => (vs.length > 1 && vs[0] > 0 ? vs[vs.length - 1] / vs[0] - 1 : null);
+
+    const drawTabs = (all) => {
+      const act = activeBook(E);
+      tabs.innerHTML = all.map((s) => {
+        const r = ret(s.nav_s);
+        const used = s.b.trades.length || Object.keys(s.b.positions).length;
+        return `<button class="tb ${s.n === act ? 'on' : ''}" data-p="${s.n}" title="${esc(bookName(E, s.n))}"><i class="swatch" style="background:${colorOf(s.n)}"></i>${s.n} · ${esc(bookName(E, s.n))}${used && r != null ? ` <span class="${dir(r)}">${r >= 0 ? '+' : ''}${num(r * 100, 1)}%</span>` : ''}</button>`;
+      }).join('');
+    };
+    const drawBar = () => {
+      const act = activeBook(E);
+      bar.innerHTML = `<span class="dim small">Performance</span> ${PORT_RANGES.map(([r]) => `<button class="tb ${ui.range === r ? 'on' : ''}" data-r="${r}">${r}</button>`).join('')}<span class="sep"></span>` +
+        `<button class="tb ${ui.bench ? 'on' : ''}" data-t="bench" title="Draw the ${benchName} on the chart, from the same start, to compare">vs ${benchName}</button>` +
+        `<button class="tb ${ui.all ? 'on' : ''}" data-t="all" title="Chart all five portfolios together">All 5 portfolios</button><span class="sep"></span>` +
+        `<input class="port-name" data-name maxlength="18" value="${esc(store(`book-names:${E.mode}`, {})[act] || '')}" placeholder="Name portfolio ${act}" aria-label="Portfolio name"> ` +
+        `<button class="tb" data-t="reset" title="Clear this portfolio: ${act === 1 ? 'back to the starting book' : 'back to cash only'}">Reset ${act}</button>`;
+    };
+    const drawChart = (d) => {
+      const act = activeBook(E);
+      const bench = d.bench.map((c) => (d.bench[0] > 0 ? (c / d.bench[0] - 1) * 100 : 0));
+      const line = (vs, i0 = 0) => vs.map((v, i) => ({ x: i, y: vs[0] > 0 ? (v / vs[0] - 1) * 100 : 0 })).slice(i0);
+      const series = [];
+      for (const s of d.all) {
+        if (!ui.all && s.n !== act) continue;
+        series.push({ name: `${s.n} ${bookName(E, s.n)}`, line: true, dots: false, width: s.n === act ? 2.4 : 1.4, color: colorOf(s.n), points: line(s.nav_s) });
+      }
+      if (ui.bench) series.push({ name: benchName, line: true, dots: false, width: 1.6, dash: [5, 3], color: colorOf('bench'), points: bench.map((y, i) => ({ x: i, y })) });
+      const long = d.dates.length > 100;
+      chart.setData({
+        series, zeroLine: true, xFmt: (v) => { const x = d.dates[Math.max(0, Math.min(d.dates.length - 1, Math.round(v)))] || ''; return long ? x.slice(0, 7) : x.slice(5); },
+        yFmt: (v) => `${v > 0 ? '+' : ''}${num(v, 1)}%`, xLabel: '', yLabel: `Return since ${d.dates[0] || ''}`,
+      });
+      const a = d.all.find((s) => s.n === act);
+      const simNote = E.mode !== 'live' ? 'The simulation draws new prices every day, so this chart only means something with real data (<kbd>MODE LIVE</kbd>). ' : '';
+      const cap = a.b.trades.length >= 200 ? ' Only the latest 200 trades are kept, so very old history may be off.' : '';
+      note.innerHTML = `${simNote}Price changes only: no dividends, no fees, today's exchange rate for foreign stocks. The chart is rebuilt from your trades and the daily closes; the starting book is treated as held for the whole period, and a stock you bought today shows as flat until today. Test different strategies side by side: <kbd>BUY AAPL 100 P2</kbd> puts the trade into portfolio 2.${cap}`;
+    };
+    const drawBoard = (d) => {
+      const act = activeBook(E);
+      const br = ret(d.bench);
+      const rows = d.all.map((s) => {
+        const r = ret(s.nav_s);
+        const dd = maxDrawdown(s.nav_s);
+        const used = s.b.trades.length || Object.keys(s.b.positions).length;
+        return `<tr class="${s.n === act ? 'on' : ''}" data-p="${s.n}"><td class="l"><i class="swatch" style="background:${colorOf(s.n)}"></i>${s.n} ${esc(bookName(E, s.n))}</td><td class="r">${num(s.nav, 0)}</td><td class="r ${dir(r)}">${used && r != null ? `${r >= 0 ? '+' : ''}${num(r * 100, 2)}%` : '—'}</td><td class="r ${r != null && br != null ? dir(r - br) : ''}">${used && r != null && br != null ? `${r - br >= 0 ? '+' : ''}${num((r - br) * 100, 2)} pts` : '—'}</td><td class="r ${dir(s.day)}">${signed(s.day, 0)}</td><td class="r down">${used ? `${num(dd * 100, 1)}%` : '—'}</td><td class="r dim">${s.rows.length}</td><td class="r dim">${s.nav ? num((s.b.cash / s.nav) * 100, 0) : '—'}%</td><td class="r dim">${s.b.trades.length}</td></tr>`;
+      }).join('');
+      const bd = maxDrawdown(d.bench);
+      board.innerHTML = `<table class="tbl port-board"><thead><tr>${['Portfolio', 'Value USD', `Return ${ui.range}`, `vs ${benchName}`, 'Day P&L', 'Worst fall', 'Positions', 'Cash', 'Trades'].map((c, i) => `<th class="${i ? 'r' : 'l'}">${c}</th>`).join('')}</tr></thead><tbody>${rows}<tr class="dim"><td class="l"><i class="swatch" style="background:${colorOf('bench')}"></i>${benchName}</td><td class="r">—</td><td class="r ${dir(br)}">${br == null ? '—' : `${br >= 0 ? '+' : ''}${num(br * 100, 2)}%`}</td><td class="r">—</td><td class="r">—</td><td class="r down">${num(bd * 100, 1)}%</td><td class="r">—</td><td class="r">—</td><td class="r">—</td></tr></tbody></table>`;
+    };
+    const drawActive = (st) => {
+      const b = st.b;
+      head.innerHTML = [['NAV', num(st.nav, 0)], ['Invested', num(st.inv, 0)], ['Cash', num(b.cash, 0)], ['Day P&L', signed(st.day, 0), dir(st.day)], ['Day %', pct(st.day / (st.nav - st.day)), dir(st.day)], ['Unrealized', signed(st.tot, 0), dir(st.tot)]]
+        .map(([k, v, c = '']) => `<div><span class="dim">${k}</span><b class="${c}">${v}</b></div>`).join('') + `<div><span class="dim">Showing</span><b>${esc(bookName(E, st.n))}</b></div>`;
+      t.set(st.rows);
+      bl.innerHTML = b.trades.length ? `<table class="tbl"><tbody>${b.trades.slice(0, 12).map((x) => `<tr><td class="l dim">${x.d.slice(5)} ${x.t}</td><td class="l ${['BUY', 'COVER'].includes(x.side) ? 'up' : 'down'}">${x.side}</td><td class="r">${x.qty.toLocaleString('en-US')}</td><td class="l">${esc(x.sym)}</td><td class="r">${num(x.p, 2)}</td></tr>`).join('')}</tbody></table>` : `<p class="note">No trades in ${esc(bookName(E, st.n))} yet. Type <kbd>BUY ${esc(E.defaults.sec)} 100${st.n > 1 ? ` P${st.n}` : ''}</kbd> in the command line.</p>`;
+    };
+    const update = (force = false) => {
+      const now = Date.now();
+      const act = activeBook(E);
+      if (force || seenRev !== bookRev || now - lastDraw > 4000) {
+        lastDraw = now;
+        seenRev = bookRev;
+        const d = perf();
+        drawTabs(d.all);
+        drawChart(d);
+        drawBoard(d);
+        drawActive(d.all.find((s) => s.n === act));
+      } else drawActive(stats(act)); // quotes tick every second; the chart and the scoreboard refresh a bit slower
+    };
+    const select = (n) => { setActiveBook(E, n); drawBar(); update(true); };
+    tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (b) select(Number(b.dataset.p)); });
+    board.addEventListener('click', (e) => { const r = e.target.closest('tr[data-p]'); if (r) select(Number(r.dataset.p)); });
+    let armed = 0;
+    bar.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.r) ui.range = b.dataset.r;
+      else if (b.dataset.t === 'bench') ui.bench = !ui.bench;
+      else if (b.dataset.t === 'all') ui.all = !ui.all;
+      else if (b.dataset.t === 'reset') {
+        // two clicks, so a stray tap does not wipe a portfolio
+        if (Date.now() - armed > 4000) { armed = Date.now(); b.textContent = 'Click again to reset'; return; }
+        resetBook(E, activeBook(E));
+        ctx.app.toast(`${bookName(E, activeBook(E))} reset`);
+      }
+      save('port:ui', ui);
+      drawBar();
+      update(true);
+    });
+    bar.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-name]')) return;
+      renameBook(E, activeBook(E), e.target.value);
+      drawBar();
+      update(true);
+    });
+    drawBar();
+    update(true);
+    return { update: () => update(false), destroy: () => chart.destroy() };
   },
 });
 

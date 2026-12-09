@@ -37,6 +37,7 @@ import './functions/prisk.js';
 import './functions/divcal.js';
 import './functions/macro.js';
 import './functions/quant.js';
+import './functions/report.js';
 import { GLOSSARY } from './glossary.js';
 
 const PANEL_DEFAULTS = [
@@ -247,8 +248,8 @@ class App {
   }
 
   // PDF report of one or more panels (the browser's print dialog has "Save as PDF"; the Android app uses Android's print service).
-  pdf(panels, paper = true) {
-    const r = reportHtml(this, panels, { paper, engine });
+  async pdf(panels, paper = true) {
+    const r = await reportHtml(this, panels, { paper, engine });
     if (!r) return this.toast('Nothing to put in a report: this tab is empty. Open a function first, for example AAPL DES.', 'err');
     const problem = printReport(r.html, r.title);
     this.toast(problem || 'Report ready. In the window that opens, choose "Save as PDF" as the printer.', problem ? 'err' : 'ok');
@@ -393,7 +394,7 @@ class App {
       this.status();
       return this.toast(`Clock speed ${v}×`);
     }
-    if (up[0] === 'PDF' || up[0] === 'REPORT' || up[0] === 'PRINT') {
+    if (up[0] === 'PDF' || up[0] === 'PRINT') {
       const rest = up.slice(1);
       const bad = rest.filter((x) => !['ALL', 'DARK', 'SCREEN'].includes(x));
       if (bad.length) return this.toast('PDF makes a report of the screen you are on. PDF ALL = every open tab in one report. PDF DARK = keep the dark look instead of a white page.', 'err');

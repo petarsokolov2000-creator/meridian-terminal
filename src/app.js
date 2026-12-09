@@ -6,6 +6,7 @@ import { LiveEngine, liveAvailable } from './live.js';
 import { FUNCTIONS, resolve } from './registry.js';
 import { esc, px, chgText, dir, store, save, el } from './fmt.js';
 import { startDeskTint } from './desk-tint.js';
+import { reportHtml, printReport } from './report.js';
 import './functions/market.js';
 import './functions/security.js';
 import { trade, checkAlerts, collectBackgroundAlerts } from './functions/tools.js';
@@ -63,6 +64,7 @@ class Panel {
         <button class="plink" title="Link group: panels with the same colour follow each other's security"></button>
         <span class="ptitle"></span>
         <span class="pspacer"></span>
+        <button class="pbtn pdf" title="Save this screen as a PDF report">PDF</button>
         <button class="pbtn back" title="Back (Alt+←)">◀</button>
         <button class="pbtn max" title="Maximize panel">⤢</button>
       </header><div class="pb" tabindex="-1"></div>`;
@@ -75,6 +77,7 @@ class Panel {
       this.paintLink();
       app.persist();
     });
+    this.root.querySelector('.pdf').addEventListener('click', (e) => { e.stopPropagation(); app.pdf([this]); });
     this.root.querySelector('.back').addEventListener('click', () => this.back());
     this.root.querySelector('.max').addEventListener('click', () => app.toggleMax(this.idx));
     this.body.addEventListener('click', (e) => {
@@ -243,6 +246,13 @@ class App {
     save(`panels:${engine.mode}`, this.panels.map((p) => (p.state ? { ...p.state, link: p.link } : { empty: true, link: p.link })));
   }
 
+  // PDF report of one or more panels (the browser's print dialog has "Save as PDF"; the Android app uses Android's print service).
+  pdf(panels, paper = true) {
+    const r = reportHtml(this, panels, { paper, engine });
+    if (!r) return this.toast('Nothing to put in a report: this tab is empty. Open a function first, for example AAPL DES.', 'err');
+    const problem = printReport(r.html, r.title);
+    this.toast(problem || 'Report ready. In the window that opens, choose "Save as PDF" as the printer.', problem ? 'err' : 'ok');
+  }
   focus(i) {
     this.focused = i;
     if (!this.booting) save('tabFocus', i);
@@ -382,6 +392,12 @@ class App {
       save('speed', v);
       this.status();
       return this.toast(`Clock speed ${v}×`);
+    }
+    if (up[0] === 'PDF' || up[0] === 'REPORT' || up[0] === 'PRINT') {
+      const rest = up.slice(1);
+      const bad = rest.filter((x) => !['ALL', 'DARK', 'SCREEN'].includes(x));
+      if (bad.length) return this.toast('PDF makes a report of the screen you are on. PDF ALL = every open tab in one report. PDF DARK = keep the dark look instead of a white page.', 'err');
+      return this.pdf(rest.includes('ALL') ? this.panels : [this.panels[this.focused] || this.panels[0]], !(rest.includes('DARK') || rest.includes('SCREEN')));
     }
     if (up[0] === 'THEME') {
       const want = (up[1] || '').toLowerCase();

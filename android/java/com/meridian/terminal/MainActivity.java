@@ -2,12 +2,15 @@ package com.meridian.terminal;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.provider.Settings;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
@@ -131,6 +134,7 @@ public class MainActivity extends Activity {
     // ---- price alerts and app information for the page ---------------------------------------
 
     private static final int ASK_NOTIFICATIONS = 41;
+    private WebView printView;
 
     /** window.AndroidApp: every method is called by Meridian's own page (src/notify.js). */
     private class AppBridge {
@@ -205,6 +209,35 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     tellPage("__meridianAlertCheck", Alerts.check(getApplicationContext()));
+                }
+            });
+        }
+
+        /** PDF reports: shows Android's print dialog ("Save as PDF" is one of its printers) for a finished HTML page. */
+        @JavascriptInterface
+        public void printHtml(final String html, final String title) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    final WebView w = new WebView(MainActivity.this);
+                    w.getSettings().setJavaScriptEnabled(false);
+                    w.getSettings().setAllowFileAccess(false);
+                    w.getSettings().setAllowContentAccess(false);
+                    printView = w; // keep it alive while the print dialog is open
+                    w.setWebViewClient(new WebViewClient() {
+                        private boolean done;
+
+                        @Override
+                        public void onPageFinished(WebView v, String url) {
+                            if (done) return;
+                            done = true;
+                            String job = title == null || title.length() == 0 ? "Meridian report" : title;
+                            PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                            pm.print(job, v.createPrintDocumentAdapter(job),
+                                    new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());
+                        }
+                    });
+                    w.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
                 }
             });
         }

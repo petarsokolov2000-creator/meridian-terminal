@@ -68,13 +68,14 @@ function finLive(ctx) {
         ${rows.map(([k, name, kind]) => {
           const g = growth(d.rows[k]);
           const strong = ['TotalRevenue', 'GrossProfit', 'OperatingIncome', 'NetIncome', 'TotalAssets', 'StockholdersEquity', 'FreeCashFlow', 'OperatingCashFlow'].includes(k);
-          return `<tr class="${strong ? 'strong' : ''}"><td class="l">${name}</td>${ps.map((p) => `<td class="r">${fmt(d.rows[k][p], kind)}</td>`).join('')}<td class="r ${g == null ? '' : dir(g)}">${g == null ? '' : pct(g, 1)}</td></tr>`;
+          const note = (p) => d.derived?.[k]?.[p];
+          return `<tr class="${strong ? 'strong' : ''}"><td class="l">${name}</td>${ps.map((p) => `<td class="r"${note(p) ? ` title="${esc(note(p))}"` : ''}>${fmt(d.rows[k][p], kind)}${note(p) ? '*' : ''}</td>`).join('')}<td class="r ${g == null ? '' : dir(g)}">${g == null ? '' : pct(g, 1)}</td></tr>`;
         }).join('')}
         ${st.stmt === 'income' ? DERIVED.map(([name, f]) => `<tr class="ratio"><td class="l dim">${name}</td>${ps.map((p) => {
           const v = f(d.rows, p);
           return `<td class="r dim">${Number.isFinite(v) ? pc(v) : '—'}</td>`;
         }).join('')}<td></td></tr>`).join('') : ''}
-        </tbody></table></div><p class="note">Source: ${d.substitute ? `${esc(d.substitute)}; only the line items the filings give are shown` : 'Yahoo Finance (company filings)'}. Δ last = change versus the previous ${st.freq === 'annual' ? 'fiscal year' : 'quarter'}. Use <kbd>${esc(s.sym)} FILE</kbd> for the original SEC reports.</p>`
+        </tbody></table></div><p class="note">Source: ${d.substitute ? `${esc(d.substitute)}; only the line items the filings give are shown` : 'Yahoo Finance (company filings)'}. Δ last = change versus the previous ${st.freq === 'annual' ? 'fiscal year' : 'quarter'}. Use <kbd>${esc(s.sym)} FILE</kbd> for the original SEC reports.</p>${rows.some(([k]) => ps.some((p) => d.derived?.[k]?.[p])) ? `<p class="note">* Not given by Yahoo under its usual name, so worked out from other figures: ${esc([...new Set(rows.flatMap(([k]) => ps.map((p) => d.derived?.[k]?.[p]).filter(Boolean)))].join('; '))}.</p>` : ''}`
         : '<div class="empty">Yahoo has none of these line items for this company.</div>';
     }).catch((err) => {
       if (!gone) body.innerHTML = `<div class="empty">Couldn't load statements: ${esc(err.message)}</div>`;

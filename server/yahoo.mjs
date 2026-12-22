@@ -280,15 +280,26 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     return data;
   }
 
+  // In December 2026 Yahoo stopped filling several line items under their usual names (total revenue, diluted EPS,
+  // diluted shares, EBITDA). The same numbers are still served under internal codes, asked for in the same request
+  // as <code>_12M / _3M / _TTM. Source: yfinance pull request 3086. OperatingRevenue, EBIT and
+  // ReconciledDepreciation are asked for too, as a second way to fill revenue and EBITDA.
+  const CODES = { TotalRevenue: 'EQ2CG', DilutedEPS: 'EQ4P8', DilutedAverageShares: 'EQAFC' };
+  const SUFFIX = { annual: '12M', quarterly: '3M', trailing: 'TTM' };
+  const SPARES = ['OperatingRevenue', 'EBIT', 'ReconciledDepreciation'];
+  const typeList = (f, names) => [...names.map((t) => f + t), ...Object.values(CODES).map((c) => `${c}_${SUFFIX[f]}`)].join(',');
+  const CODE_NAME = Object.fromEntries(Object.entries(CODES).map(([name, code]) => [code, name]));
+
   // { periods: ['2022-09-30', ...] (oldest first), rows: { TotalRevenue: { '2022-09-30': 3.9e11 } } }
   // freq: 'annual', 'quarterly' or 'trailing' (last 12 months, at each quarter end).
   async function statements(symbol, freq) {
     const f = freq === 'quarterly' || freq === 'trailing' ? freq : 'annual';
     return cached(`stmt:${symbol}:${f}`, 6 * 60 * 60e3, async () => {
-      const types = (f === 'trailing' ? TRAILING : [...Object.values(STATEMENTS).flat(), ...EXTRA]).map((t) => f + t).join(',');
+      const types = typeList(f, [...(f === 'trailing' ? TRAILING : [...Object.values(STATEMENTS).flat(), ...EXTRA]), ...SPARES]);
       const now = Math.floor(Date.now() / 1000);
       const data = await timeseries(symbol, types, now - 7 * 365 * 86400, now + 86400);
       const rows = {};
+      const coded = {}; // values that came under a code, used only where the usual name has none
       const periods = new Set();
       let currency = null;
       for (const r of data?.timeseries?.result || []) {
@@ -296,20 +307,33 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
         // the values sit under a key named after the type (fall back to any other array)
         const items = (type && r[type]) || Object.entries(r).find(([k, v]) => k !== 'meta' && k !== 'timestamp' && Array.isArray(v))?.[1] || [];
         if (!type) continue;
-        const name = type.replace(/^(annual|quarterly|trailing)/, '');
+        const byCode = CODE_NAME[type.split('_')[0]];
+        const name = byCode || type.replace(/^(annual|quarterly|trailing)/, '');
         for (const it of items) {
-          const v = raw(it?.reportedValue);
+          const v = raw(it?.reportedValue ?? it?.restatedValue);
           if (!it?.asOfDate || v == null) continue;
           if (!currency && it.currencyCode && name !== 'DilutedAverageShares' && name !== 'OrdinarySharesNumber') currency = it.currencyCode;
-          (rows[name] ||= {})[it.asOfDate] = v;
+          ((byCode ? coded : rows)[name] ||= {})[it.asOfDate] = v;
           periods.add(it.asOfDate);
         }
+      }
+      const derived = {};
+      const fill = (name, end, v, note) => {
+        if (!Number.isFinite(v) || Number.isFinite(rows[name]?.[end])) return;
+        (rows[name] ||= {})[end] = v;
+        if (note) derived[name] = { ...derived[name], [end]: note };
+      };
+      for (const [name, byEnd] of Object.entries(coded)) for (const [end, v] of Object.entries(byEnd)) fill(name, end, v);
+      for (const end of periods) {
+        fill('TotalRevenue', end, rows.OperatingRevenue?.[end], 'operating revenue, as Yahoo gave no total revenue (for a bank or insurer this is lower than the total)');
+        const ebit = rows.EBIT?.[end];
+        const dep = rows.ReconciledDepreciation?.[end];
+        if (Number.isFinite(ebit) && Number.isFinite(dep)) fill('EBITDA', end, ebit + dep, 'EBIT + depreciation and amortisation, as Yahoo gave no EBITDA');
       }
       if (!periods.size) throw Object.assign(new YahooError(`Yahoo has no ${f} statements for ${symbol}${data.why ? ` (Yahoo says: ${data.why})` : ''}`, 404), { http: 'empty' });
       // Yahoo leaves TotalDebt out for many companies. Fill it, and say how, in this order:
       // (1) long-term + current debt (each with capital leases) when Yahoo lists those; (2) 0 when the balance sheet exists but
       // lists no debt line at all and interest expense is absent or tiny (a debt-free company). Both are flagged in `derived`.
-      const derived = {};
       if (f !== 'trailing') {
         for (const end of periods) {
           if (Number.isFinite(rows.TotalDebt?.[end])) continue;
@@ -460,10 +484,15 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     },
     async financials() {
       const now = Math.floor(Date.now() / 1000);
-      const data = await timeseries('AAPL', 'annualTotalRevenue', now - 7 * 365 * 86400, now + 86400);
-      const rows = (data?.timeseries?.result || []).flatMap((r) => r.annualTotalRevenue || []).filter((x) => x?.asOfDate);
-      if (!rows.length) throw empty(`financial statements${data.why ? ` (Yahoo says: ${data.why})` : ''}`);
-      return `AAPL annual statements up to ${rows.map((x) => x.asOfDate).sort().pop()}`;
+      const data = await timeseries('AAPL', typeList('annual', ['TotalRevenue', 'OperatingRevenue']), now - 7 * 365 * 86400, now + 86400);
+      const result = data?.timeseries?.result || [];
+      const ends = (type) => result.flatMap((r) => r[type] || []).filter((x) => x?.asOfDate).map((x) => x.asOfDate).sort();
+      const usual = ends('annualTotalRevenue');
+      const other = [...ends(`${CODES.TotalRevenue}_${SUFFIX.annual}`), ...ends('annualOperatingRevenue')].sort();
+      if (!usual.length && !other.length) throw empty(`financial statements${data.why ? ` (Yahoo says: ${data.why})` : ''}`);
+      return usual.length
+        ? `AAPL annual statements up to ${usual.pop()}`
+        : `AAPL annual statements up to ${other.pop()} (Yahoo's usual revenue field is empty, so its other one is used)`;
     },
   };
 

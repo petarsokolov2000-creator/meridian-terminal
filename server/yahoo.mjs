@@ -254,6 +254,32 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
   // The "trailing" series (last 12 months) exist only for income and cash-flow items.
   const TRAILING = [...STATEMENTS.income, ...STATEMENTS.cashflow];
 
+  // Yahoo's fundamentals time series. Without a session crumb Yahoo may answer 200 with an empty list instead of an
+  // error, so an empty answer is asked again with the crumb, then once more from the other Yahoo host.
+  // If all come back empty, the last answer is returned with Yahoo's own error text in `why`.
+  async function timeseries(symbol, types, from, to) {
+    const make = (host, crumb) => `${host}/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?symbol=${encodeURIComponent(symbol)}&type=${types}&period1=${from}&period2=${to}${crumb ? `&crumb=${encodeURIComponent(crumb)}` : ''}`;
+    const filled = (d) => (d?.timeseries?.result || []).some((r) => Object.entries(r).some(([k, v]) => k !== 'meta' && k !== 'timestamp' && Array.isArray(v) && v.length));
+    const attempts = [() => json(make(Q2, null)), () => withCrumb((c) => make(Q2, c)), () => withCrumb((c) => make(Q1, c))];
+    let data = null;
+    let lastErr = null;
+    for (const go of attempts) {
+      try {
+        data = await go();
+        if (filled(data)) return data;
+        lastErr = null;
+      } catch (err) {
+        lastErr = err;
+        if (err.status === 429) break; // throttled: asking again now only makes it worse
+      }
+    }
+    if (!data && lastErr) throw lastErr;
+    const why = data?.timeseries?.error?.description || data?.timeseries?.error?.code || '';
+    data = data || {};
+    data.why = why;
+    return data;
+  }
+
   // { periods: ['2022-09-30', ...] (oldest first), rows: { TotalRevenue: { '2022-09-30': 3.9e11 } } }
   // freq: 'annual', 'quarterly' or 'trailing' (last 12 months, at each quarter end).
   async function statements(symbol, freq) {
@@ -261,14 +287,7 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     return cached(`stmt:${symbol}:${f}`, 6 * 60 * 60e3, async () => {
       const types = (f === 'trailing' ? TRAILING : [...Object.values(STATEMENTS).flat(), ...EXTRA]).map((t) => f + t).join(',');
       const now = Math.floor(Date.now() / 1000);
-      const make = (crumb) => `${Q2}/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?symbol=${encodeURIComponent(symbol)}&type=${types}&period1=${now - 7 * 365 * 86400}&period2=${now + 86400}${crumb ? `&crumb=${encodeURIComponent(crumb)}` : ''}`;
-      let data;
-      try {
-        data = await json(make(null));
-      } catch (err) {
-        if (err.status !== 401 && err.status !== 403) throw err;
-        data = await withCrumb(make);
-      }
+      const data = await timeseries(symbol, types, now - 7 * 365 * 86400, now + 86400);
       const rows = {};
       const periods = new Set();
       let currency = null;
@@ -286,7 +305,7 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
           periods.add(it.asOfDate);
         }
       }
-      if (!periods.size) throw Object.assign(new YahooError(`Yahoo has no ${f} statements for ${symbol}`, 404), { http: 'empty' });
+      if (!periods.size) throw Object.assign(new YahooError(`Yahoo has no ${f} statements for ${symbol}${data.why ? ` (Yahoo says: ${data.why})` : ''}`, 404), { http: 'empty' });
       // Yahoo leaves TotalDebt out for many companies. Fill it, and say how, in this order:
       // (1) long-term + current debt (each with capital leases) when Yahoo lists those; (2) 0 when the balance sheet exists but
       // lists no debt line at all and interest expense is absent or tiny (a debt-free company). Both are flagged in `derived`.
@@ -441,16 +460,9 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     },
     async financials() {
       const now = Math.floor(Date.now() / 1000);
-      const make = (crumb) => `${Q2}/ws/fundamentals-timeseries/v1/finance/timeseries/AAPL?symbol=AAPL&type=annualTotalRevenue&period1=${now - 7 * 365 * 86400}&period2=${now + 86400}${crumb ? `&crumb=${encodeURIComponent(crumb)}` : ''}`;
-      let data;
-      try {
-        data = await json(make(null));
-      } catch (err) {
-        if (err.status !== 401 && err.status !== 403) throw err;
-        data = await withCrumb(make);
-      }
+      const data = await timeseries('AAPL', 'annualTotalRevenue', now - 7 * 365 * 86400, now + 86400);
       const rows = (data?.timeseries?.result || []).flatMap((r) => r.annualTotalRevenue || []).filter((x) => x?.asOfDate);
-      if (!rows.length) throw empty('financial statements');
+      if (!rows.length) throw empty(`financial statements${data.why ? ` (Yahoo says: ${data.why})` : ''}`);
       return `AAPL annual statements up to ${rows.map((x) => x.asOfDate).sort().pop()}`;
     },
   };

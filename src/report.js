@@ -62,7 +62,7 @@ function canvasPicture(cv, bg, paper) {
 
 // Which toolbar buttons were switched on ("3M", "vs S&P 500"): the report shows them as one line of settings.
 function settingsLine(body) {
-  const on = [...body.querySelectorAll('.toolbar .on, .tabs .on')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const on = [...body.querySelectorAll('.toolbar .on, .tabs .on')].map((b) => b.textContent.replace(/\s+/g, ' ').replace(/ ×$/, '').trim()).filter(Boolean);
   return [...new Set(on)].join(' · ');
 }
 
@@ -94,6 +94,7 @@ export async function snapshotPanel(panel, paper, opts = {}) {
     sized.push(map ? h.getAttribute('style') : null);
   });
   if (hosts.length) await frames(3);
+  const short = body.scrollHeight < 850; // fits on one page together with its heading
   const bg = getComputedStyle(body).backgroundColor;
   const solid = !bg || bg === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.body).backgroundColor : bg;
   const from = [...body.querySelectorAll('canvas')];
@@ -140,7 +141,7 @@ export async function snapshotPanel(panel, paper, opts = {}) {
   let warn = '';
   if (!visible && hasChart) warn = 'This screen was not visible, so its charts could not be drawn. Show the tab and press PDF again.';
   else if (missing) warn = 'A chart could not be copied into this report.';
-  return { heading, settings, html: clone.innerHTML, height: fits ? 840 : 0, warn };
+  return { heading, settings, html: clone.innerHTML, height: fits ? 840 : 0, warn, short: short && visible };
 }
 
 const stamp = () => {
@@ -169,7 +170,7 @@ export function assemble(shots, opts = {}) {
   const theme = paper ? 'light' : document.documentElement.dataset.theme || 'desk';
   const sections = shots
     .map(
-      (s, i) => `<section class="rep-sec"${i && !opts.flow ? ' style="break-before:page"' : ''}>
+      (s, i) => `<section class="rep-sec${s.short ? ' short' : ''}"${i && !opts.flow ? ' style="break-before:page"' : ''}>
         <h2 class="rep-h">${s.heading.sec ? `<b>${esc(s.heading.sec)}</b> ` : ''}<span class="rep-fn">${esc(s.heading.fn)}</span> ${esc(s.heading.name)}${s.heading.chg ? ` <span class="rep-chg">${esc(s.heading.chg)}</span>` : ''}</h2>
         ${s.settings ? `<p class="rep-set">Settings: ${esc(s.settings)}</p>` : ''}
         ${s.warn ? `<p class="rep-sim">${esc(s.warn)}</p>` : ''}
@@ -199,7 +200,7 @@ body { font-family: Arial, 'Helvetica Neue', 'Liberation Sans', sans-serif !impo
 .rep .chart-host { height: auto !important; min-height: 0 !important; }
 .rep tr, .rep .chart-host, .rep img { break-inside: avoid; }
 .rep-h { break-after: avoid; }
-.rep-sec:has(img) { break-inside: avoid; }
+.rep-sec.short { break-inside: avoid; }
 .rep-flow .rep-sec { margin-top: 16px; }
 .rep-cover { margin: 6px 0 14px; padding-bottom: 10px; border-bottom: 1px solid #888; }
 .rep-cover h1 { font-size: 24px; margin: 0 0 4px; }

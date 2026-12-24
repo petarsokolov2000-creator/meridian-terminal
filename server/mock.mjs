@@ -85,7 +85,7 @@ function series(s, n, stepSec, end, vol) {
 function chart(s, range, interval) {
   const now = Math.floor(Date.now() / 1000);
   const daily = interval === '1d' || interval === '1wk';
-  const n = !daily ? 120 : { '2y': 504, '5y': 1260, max: 700 }[range] || 252;
+  const n = !daily ? 120 : { '2y': 504, '5y': 1260, '10y': 2520, max: 700 }[range] || 252;
   // weekly bars really are a week apart, so 'max' reaches back about 13 years
   const d = series(s, n, interval === '1wk' ? 7 * 86400 : daily ? 86400 : 60, now, daily ? 0.03 : 0.003);
   const last = d.c[d.c.length - 1];
@@ -104,7 +104,7 @@ function chart(s, range, interval) {
           currentTradingPeriod: { regular: { start: now - 3600, end: now + 3600 } },
         },
         timestamp: d.ts,
-        indicators: { quote: [{ open: d.o, high: d.h, low: d.l, close: d.c, volume: d.v }] },
+        indicators: { quote: [{ open: d.o, high: d.h, low: d.l, close: d.c, volume: d.v }], ...(range === '10y' ? { adjclose: [{ adjclose: d.c.map((c, i) => c * (0.85 + (0.15 * i) / d.c.length)) }] } : {}) },
       }],
       error: null,
     },

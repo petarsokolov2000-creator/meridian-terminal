@@ -112,6 +112,24 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     });
   }
 
+  // Ten years of daily closes with dividends and splits counted in (Yahoo's "adjusted close"), for comparing
+  // returns. Prices, so no saved copy is served when Yahoo refuses.
+  async function totalReturn(symbol) {
+    return cached(`tr:${symbol}`, 30 * 60e3, async () => {
+      const data = await json(`${Q1}/v8/finance/chart/${encodeURIComponent(symbol)}?range=10y&interval=1d&includePrePost=false&events=div%2Csplit`);
+      const res = data?.chart?.result?.[0];
+      if (!res) throw new YahooError(data?.chart?.error?.description || `No chart for ${symbol}`, 404);
+      const m = res.meta || {};
+      const adj = res.indicators?.adjclose?.[0]?.adjclose;
+      const values = adj || res.indicators?.quote?.[0]?.close || [];
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: m.exchangeTimezoneName || 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+      const bars = new Map(); // one close per day (Yahoo can repeat the latest one)
+      (res.timestamp || []).forEach((t, i) => { if (values[i] > 0) bars.set(day.format(new Date(t * 1000)), values[i]); });
+      if (bars.size < 2) throw new YahooError(`Yahoo has no price history for ${symbol}`, 404);
+      return { symbol: m.symbol || symbol, name: m.longName || m.shortName || symbol, currency: m.currency || 'USD', adjusted: !!adj, bars: [...bars].map(([t, c]) => ({ t, c })).sort((a, b) => (a.t < b.t ? -1 : 1)) };
+    });
+  }
+
   function normalizeChart(res, interval) {
     const m = res.meta || {};
     const ts = res.timestamp || [];
@@ -496,7 +514,7 @@ export function createYahoo({ fetchImpl = fetch } = {}) {
     },
   };
 
-  return { staleInfo, chart, quotes, news, search, profile, options, statements, details, events, filings, etf, normalizeChart, normalizeQuote, probe };
+  return { staleInfo, chart, totalReturn, quotes, news, search, profile, options, statements, details, events, filings, etf, normalizeChart, normalizeQuote, probe };
 }
 
 export async function pool(items, size, fn) {

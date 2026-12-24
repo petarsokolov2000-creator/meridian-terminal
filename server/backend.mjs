@@ -237,6 +237,7 @@ export function createBackend({ fetchImpl = fetch, WebSocketImpl = globalThis.We
       const ch = await yahoo.chart(needSym(q), '1d', q.get('interval') === '5m' ? '5m' : '1m');
       return { meta: ch.meta, bars: ch.bars };
     },
+    '/api/total-return': async (q) => yahoo.totalReturn(needSym(q)),
     '/api/chart': async (q) => {
       const s = needSym(q);
       const range = ['5y', '10y', 'max', '2y', '1y'].includes(q.get('range')) ? q.get('range') : '2y';

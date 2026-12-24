@@ -38,6 +38,7 @@ import './functions/divcal.js';
 import './functions/macro.js';
 import './functions/quant.js';
 import './functions/report.js';
+import './functions/bench.js';
 import { GLOSSARY } from './glossary.js';
 
 const PANEL_DEFAULTS = [

@@ -56,4 +56,12 @@ ok(t.asked.length, 1, 'a throttled answer is not asked again');
 t = fake({});
 await assert.rejects(t.yahoo.probe.financials(), /without financial statements/);
 ok(t.asked.every((u) => u.searchParams.get('type').split(',').length <= 60), true, 'requests stay small');
+// BENCH: ten years of prices with dividends counted in
+const day = (d) => Date.parse(`${d}T15:00:00Z`) / 1000;
+const y = createYahoo({ fetchImpl: async () => new Response(JSON.stringify({ chart: { result: [{
+  meta: { symbol: 'QQQ', currency: 'USD' }, timestamp: [day('2025-01-02'), day('2025-01-03'), day('2025-01-06'), day('2025-01-06')],
+  indicators: { quote: [{ close: [100, 101, 102, 103] }], adjclose: [{ adjclose: [90, null, 92, 93] }] },
+}] } })) });
+const tr = await y.totalReturn('QQQ');
+ok([tr.adjusted, tr.bars.map((b) => b.c)], [true, [90, 93]], 'dividend-adjusted closes, gaps skipped, one per day');
 console.log(`${checks} checks`);

@@ -161,9 +161,11 @@ register({
         (LONG[st.range] && !E.longHistory?.(s.sym, LONG[st.range]) ? '<span class="dim"> loading…</span>' : '') + '<span class="sep"></span>' +
         ['candle', 'ohlc', 'line', 'area'].map((t) => btn(`t:${t}`, t.toUpperCase(), st.type === t)).join('') + '<span class="sep"></span>' +
         btn('s:sma', 'SMA 20/50', st.sma.length > 0) + btn('s:bb', 'BOLL', st.bb) + btn('s:rsi', 'RSI', st.rsi) + btn('s:macd', 'MACD', st.macd) +
-        (st.compare.length ? `<span class="sep"></span><span class="dim">vs ${st.compare.join(', ')}</span>` : '');
+        (st.compare.length ? `<span class="sep"></span><span class="dim">vs ${st.compare.join(', ')}</span>` : '') +
+        (E.mode === 'live' ? '<span class="sep"></span><button class="tb" data-bench title="Returns against the S&amp;P 500, dividends included">vs S&amp;P 500</button>' : '');
     };
     bar.addEventListener('click', (e) => {
+      if (e.target.closest('[data-bench]')) return ctx.app.run(`BENCH ${s.sym}`, ctx.panel);
       const b = e.target.closest('[data-k]');
       if (!b) return;
       const [kind, v] = b.dataset.k.split(':');

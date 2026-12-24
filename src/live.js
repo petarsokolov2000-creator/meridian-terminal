@@ -566,6 +566,11 @@ export class LiveEngine {
     return this.profiles.get(inst.sym);
   }
 
+  // Ten years of dividend-adjusted closes (BENCH).
+  totalReturn(ysym) {
+    return api(`/api/total-return?symbol=${encodeURIComponent(ysym)}`);
+  }
+
   // Company financials (cached per symbol by the server; these just pass through).
   statements(sym, freq) {
     return api(`/api/statements?symbol=${encodeURIComponent(this.get(sym).ysym)}&freq=${freq}`);

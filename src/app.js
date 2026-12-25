@@ -382,7 +382,7 @@ class App {
     if (up[0] === 'SECID') return this.secContact(toks[1]);
     if (up[0] === 'MODE') {
       const want = up[1] === 'SIM' ? 'sim' : up[1] === 'LIVE' ? 'live' : null;
-      if (!want) return this.toast(`Data: ${engine.mode === 'live' ? 'real (Yahoo Finance)' : 'simulated'}. Switch with MODE LIVE or MODE SIM.`);
+      if (!want) return this.toast(`Data: ${engine.mode === 'live' ? 'real (Yahoo Finance)' : 'simulated'}. Switch with MODE LIVE or MODE SIM.${this.liveProblem ? ` Last try: ${this.liveProblem}` : ''}`, this.liveProblem ? 'err' : undefined);
       save('mode', want);
       location.reload();
       return;
@@ -830,6 +830,7 @@ async function boot() {
   document.getElementById('boot-screen').remove();
   window.app = new App();
   installHelp();
+  window.app.liveProblem = reason; // MODE repeats it: a toast is gone in a few seconds
   if (reason) window.app.toast(reason, 'err');
   if (engine.mode === 'live') window.app.checkUpdate(false);
   if (engine.mode === 'live') engine.on('quotes', () => window.app.status());

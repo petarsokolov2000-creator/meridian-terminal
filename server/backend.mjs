@@ -71,29 +71,40 @@ export function createBackend({ fetchImpl = fetch, WebSocketImpl = globalThis.We
 
   const today = () => new Date().toISOString().slice(0, 10);
   let historyMem = null;
-  const historyFailed = new Map(); // symbol -> day it failed, so a bad symbol isn't retried all day
+  const historyFailed = new Map(); // symbol -> when it failed: it is asked again after HISTORY_RETRY
+  const HISTORY_RETRY = 2 * 60e3;
+  let historyError = ''; // why the latest symbol failed, to tell the user
 
   async function allHistory() {
     let data = historyMem?.day === today() ? historyMem.data : null;
     if (!data) data = (await historyStore.read(today()).catch(() => null)) || {};
     // Fetch whatever today's cache lacks (all of it on the first start of the day, or symbols
-    // a newer version added), skipping ones that already failed today.
-    const missing = [...UNIVERSE].filter((s) => !data[s] && historyFailed.get(s) !== today());
+    // a newer version added). One that failed is left alone for a couple of minutes only: a
+    // short refusal by Yahoo must not keep real data switched off for the rest of the day.
+    const missing = [...UNIVERSE].filter((s) => !data[s] && !(Date.now() - historyFailed.get(s) < HISTORY_RETRY));
     if (missing.length) {
       const errors = {};
+      let refused = 0; // "too many requests" answers in a row
       await pool(missing, 6, async (s) => {
+        if (refused >= 12) return; // Yahoo is throttling: asking for the rest now only makes it last longer
         try {
           const ch = await yahoo.chart(s, '1y', '1d');
           data[s] = { meta: ch.meta, bars: ch.bars.map(({ t, o, h, l, c, v }) => ({ t, o, h, l, c, v })) };
+          historyFailed.delete(s);
+          refused = 0;
         } catch (err) {
           errors[s] = err.message;
-          historyFailed.set(s, today());
+          historyError = err.message;
+          historyFailed.set(s, Date.now());
+          refused = err.status === 429 ? refused + 1 : 0;
         }
       });
       if (Object.keys(errors).length) log(`History missing for ${Object.keys(errors).length} symbols:`, Object.entries(errors).slice(0, 5));
       if (Object.keys(data).length > UNIVERSE.size * 0.8) await historyStore.write(today(), data).catch((err) => log(`Couldn't cache history: ${err.message}`));
     }
     historyMem = { day: today(), data };
+    const got = Object.keys(data).length;
+    if (got < Math.min(20, UNIVERSE.size)) throw new RouteError(`Yahoo gave price history for only ${got} of ${UNIVERSE.size} symbols${historyError ? `: ${historyError}` : ''}. Wait a few minutes, then type MODE LIVE`, 502);
     return data;
   }
 

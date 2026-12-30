@@ -39,6 +39,8 @@ import './functions/macro.js';
 import './functions/quant.js';
 import './functions/report.js';
 import './functions/bench.js';
+import { explain } from './functions/brief.js';
+import { analyse as readHeadline, KINDS as NEWS_KINDS } from './newsai.js';
 import { GLOSSARY } from './glossary.js';
 
 const PANEL_DEFAULTS = [
@@ -791,8 +793,18 @@ class App {
     if (!s) return;
     const m = document.getElementById('story');
     const link = /^https?:\/\//.test(s.link || '') ? s.link : null;
+    // what the news model makes of it, for the first company the headline names
+    let why = '';
+    for (const inst of s.tickers.map((t) => engine.get(t)).filter((i) => i?.cls === 'EQ')) {
+      const a = readHeadline(s.headline, inst.sym, inst.name);
+      if (!a.named) continue;
+      why = a.kind
+        ? `<p><b>${esc(inst.sym)}</b></p>${explain(engine, inst, s, a.kind)}${NEWS_KINDS[a.kind].up ? '<p class="note">From the headline only, by a small model in Meridian. It can be wrong and is not a forecast.</p>' : ''}`
+        : `<p class="dim">${esc(inst.sym)}: the news model isn't sure what kind of news this is.</p>`;
+      break;
+    }
     m.querySelector('.story-body').innerHTML = `<div class="dim">${engine.storyTime(s)} ET · ${esc(s.source)} · ${esc(s.category || '')}</div>
-      <h2>${esc(s.headline)}</h2>${s.body ? `<p>${esc(s.body)}</p>` : ''}${link ? `<p><a class="chip" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Read the full story at ${esc(s.source)} ↗</a></p>` : ''}
+      <h2>${esc(s.headline)}</h2>${s.body ? `<p>${esc(s.body)}</p>` : ''}${why}${link ? `<p><a class="chip" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Read the full story at ${esc(s.source)} ↗</a></p>` : ''}
       ${s.tickers.length ? `<div class="chips">${s.tickers.map((t) => engine.get(t)).filter(Boolean).map((i) => `<a class="chip sec" data-sec="${esc(i.sym)}" href="#">${esc(i.sym)} <span class="${dir(i.chg)}">${chgText(i)}</span></a>`).join('')}</div>` : ''}
       ${engine.mode === 'sim' ? '<p class="note">Simulated story. Not real news.</p>' : ''}`;
     m.hidden = false;
@@ -831,6 +843,7 @@ async function boot() {
   window.app = new App();
   installHelp();
   window.app.liveProblem = reason; // MODE repeats it: a toast is gone in a few seconds
+  if (store('brief:onStart', false)) window.app.run('BRIEF');
   if (reason) window.app.toast(reason, 'err');
   if (engine.mode === 'live') window.app.checkUpdate(false);
   if (engine.mode === 'live') engine.on('quotes', () => window.app.status());
